@@ -13,7 +13,7 @@ pnpm build
 cd ..
 ```
 
-The backend uses the existing Python dependencies (`opencv-python` and `numpy`), plus the Python standard library. Camera operation requires the installed MindVision SDK/driver and a matching `RefPic/Ref1.png`.
+The backend uses the existing Python dependencies (`opencv-python` and `numpy`), plus the Python standard library. Camera operation requires the installed MindVision SDK and driver.
 
 ## Run
 
@@ -29,7 +29,9 @@ For camera inspection without PLC communication:
 python vision_server.py
 ```
 
-Open **http://127.0.0.1:8765**, then click **Start inspection**. The service does not open the camera or connect to the PLC before that command. It binds to the local computer only. Press Ctrl+C in the terminal to shut down.
+Open **http://127.0.0.1:8765**. For first-time setup, click **Set the Reference** on **Overview**. Check that the inspection surface is clean and dry in the live preview, then click **Save as Ref1.png**. This saves a full-resolution raw PNG to `RefPic/Ref1.png` and closes the preview. Use **Cancel reference setup** to close it without saving. To replace an existing reference, stop inspection before opening the setup preview.
+
+Click **Start inspection** after the reference is saved. The setup preview uses the configured camera and keeps the PLC disconnected. The service binds to the local computer only. Press Ctrl+C in the terminal to shut down.
 
 Camera options are supported, for example:
 

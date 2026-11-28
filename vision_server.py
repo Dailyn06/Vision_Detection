@@ -3,11 +3,13 @@ import argparse
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+from pathlib import Path
 import queue
 import re
 import socket
 import threading
 import time
+from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit, parse_qs
 
 import cv2
@@ -22,6 +24,15 @@ class VisionHTTPServer(ThreadingHTTPServer):
         if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
+
+
+def encode_preview(image):
+    scale = min(1, 1280 / image.shape[1])
+    preview = cv2.resize(image, (round(image.shape[1] * scale), max(1, round(image.shape[0] * scale))))
+    ok, encoded = cv2.imencode('.jpg', preview, [cv2.IMWRITE_JPEG_QUALITY, 80])
+    if not ok:
+        raise OSError('Preview encoding failed')
+    return encoded.tobytes()
 
 
 class InspectionService:
@@ -43,22 +54,29 @@ class InspectionService:
         self.images = {}
         self.plc = None
         self.dimensions = None
+        self.reference_frame = None
 
-    def start(self):
+    def start(self, reference_preview=False):
         with self.lock:
             if self.thread and self.thread.is_alive():
-                raise RuntimeError('Inspection is already active or stopping')
+                raise RuntimeError('The camera is already active or stopping')
+            if not reference_preview and not detector.REFERENCE_IMAGE.is_file():
+                raise RuntimeError('RefPic/Ref1.png is missing. Use Set the Reference before starting inspection.')
             self.stop_event.clear()
             self.images = {}
             self.last_tick = None
             self.clear_frames = 0
-            self.state, self.error = 'connecting', None
-            self.thread = threading.Thread(target=self._run, daemon=True)
+            self.state = 'reference-connecting' if reference_preview else 'connecting'
+            self.error = None
+            self.thread = threading.Thread(target=self._run, args=(reference_preview,), daemon=True)
             self.thread.start()
 
-    def _run(self):
+    def _run(self, reference_preview):
         try:
-            detector.run_camera(self.args, self)
+            if reference_preview:
+                self._run_reference_preview()
+            else:
+                detector.run_camera(self.args, self)
             with self.lock:
                 self.state = 'stopped'
         except Exception as error:
@@ -67,6 +85,7 @@ class InspectionService:
         finally:
             with self.lock:
                 self.images = {}
+                self.reference_frame = None
                 self.plc = None
             while True:
                 try:
@@ -74,22 +93,54 @@ class InspectionService:
                 except queue.Empty:
                     break
 
+    def _run_reference_preview(self):
+        with detector.open_camera(self.args) as camera:
+            while not self.stop_event.is_set():
+                frame = camera.read()
+                preview = encode_preview(frame)
+                with self.lock:
+                    if self.stop_event.is_set():
+                        break
+                    self.images = {'raw': preview}
+                    self.reference_frame = frame
+                    self.dimensions = [frame.shape[1], frame.shape[0]]
+                    self.last_tick = time.monotonic()
+                    self.state = 'reference-preview'
+
+    def save_reference(self):
+        with self.lock:
+            if (self.state != 'reference-preview' or self.reference_frame is None
+                    or self.status()['stale']):
+                raise RuntimeError('Open Set the Reference and wait for a live preview before saving')
+
+            path = detector.REFERENCE_IMAGE
+            ok, encoded = cv2.imencode('.png', self.reference_frame)
+            if not ok:
+                raise OSError('Reference PNG encoding failed')
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = None
+            try:
+                with NamedTemporaryFile(dir=path.parent, suffix='.png.tmp', delete=False) as output:
+                    temporary = Path(output.name)
+                    output.write(encoded)
+                temporary.replace(path)
+            finally:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+            self.stop()
+            return 'Reference saved to RefPic/Ref1.png'
+
     def stop(self):
         with self.lock:
+            reference_preview = self.state in ('reference-connecting', 'reference-preview')
             if self.thread and self.thread.is_alive():
                 self.state = 'stopping'
                 self.stop_event.set()
+            return reference_preview
 
     def publish(self, raw, annotated, count, alarm, clear_frames, plc):
         # Encoding is bounded to a preview resolution; the detector retains full-size evidence.
-        images = {}
-        for kind, image in (('raw', raw), ('annotated', annotated)):
-            scale = min(1, 1280 / image.shape[1])
-            preview = cv2.resize(image, (round(image.shape[1] * scale), round(image.shape[0] * scale)))
-            ok, encoded = cv2.imencode('.jpg', preview, [cv2.IMWRITE_JPEG_QUALITY, 80])
-            if not ok:
-                raise OSError('Preview encoding failed')
-            images[kind] = encoded.tobytes()
+        images = {'raw': encode_preview(raw), 'annotated': encode_preview(annotated)}
         now = time.monotonic()
         with self.lock:
             self.fps = 1 / (now - self.last_tick) if self.last_tick else 0
@@ -136,6 +187,7 @@ class InspectionService:
                     connected = self.plc.connected
                     plc_ready = connected and self.plc.config.reset_coil is not None
             return dict(state=self.state, error=self.error, stale=stale,
+                        reference_available=detector.REFERENCE_IMAGE.is_file(),
                         alarm_latched=self.alarm_latched, frames=self.frames,
                         object_count=self.count, clear_frames=self.clear_frames,
                         confirm_frames=self.args.confirm_frames,
@@ -147,7 +199,7 @@ class InspectionService:
 
     def image(self, kind):
         with self.lock:
-            if self.state != 'running' or self.status()['stale']:
+            if self.state not in ('running', 'reference-preview') or kind not in self.images or self.status()['stale']:
                 raise RuntimeError('No live camera frame')
             return self.images[kind]
 
@@ -236,9 +288,16 @@ def make_handler(service):
                 if command == '/api/start':
                     service.start()
                     message = 'Inspection starting'
+                elif command == '/api/reference/preview':
+                    service.start(reference_preview=True)
+                    message = 'Opening reference camera preview'
+                elif command == '/api/reference/save':
+                    try:
+                        message = service.save_reference()
+                    except (OSError, cv2.error) as error:
+                        return self.respond(500, {'error': f'Could not save RefPic/Ref1.png. {error}'})
                 elif command == '/api/stop':
-                    service.stop()
-                    message = 'Inspection stopping'
+                    message = 'Reference preview closing' if service.stop() else 'Inspection stopping'
                 elif command == '/api/reset':
                     message = service.reset()
                 else:

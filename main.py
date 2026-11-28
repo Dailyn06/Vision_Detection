@@ -67,8 +67,15 @@ def main(show_windows=False):
         print(f"No readable test images found in {TEST_DIR}", flush=True)
 
 
-def run_camera(args, bridge=None):
+def open_camera(args):
     from vision.camera.controller import MindVisionCamera
+
+    return MindVisionCamera(args.camera_index, args.sdk_dir, args.exposure_us,
+                            args.flip_vertical, frame_rate=args.frame_rate,
+                            light_frequency=args.light_frequency)
+
+
+def run_camera(args, bridge=None):
     from vision.plc_output import PLCAlarmOutput, PLCConfig
 
     plc_config = getattr(args, "plc_config", None)
@@ -87,9 +94,7 @@ def run_camera(args, bridge=None):
     clear_frames = 0
     print("Monitoring: Ctrl+C to stop; Q to quit preview; R to reset after clear frames.", flush=True)
     try:
-        with (plc_output if plc_output else nullcontext()) as plc, MindVisionCamera(args.camera_index, args.sdk_dir, args.exposure_us,
-                              args.flip_vertical, frame_rate=args.frame_rate,
-                              light_frequency=args.light_frequency) as camera:
+        with (plc_output if plc_output else nullcontext()) as plc, open_camera(args) as camera:
             while bridge is None or not bridge.stop_event.is_set():
                 frame = camera.read()
                 if frame.shape != reference.shape:

@@ -57,6 +57,25 @@ def normalize_reference(current_gray, reference_gray, mask):
     return np.clip(gain * reference_gray.astype(np.float32) + offset, 0, 255)
 
 
+def local_contrast(gray):
+    """Measure bright and dark detail relative to the surrounding illumination."""
+    reduced = cv2.pyrDown(gray)
+    smoothed = cv2.GaussianBlur(reduced, (3, 3), 0).astype(np.float32)
+    return cv2.absdiff(smoothed, cv2.blur(smoothed, (21, 21)))
+
+
+def new_detail_mask(current_gray, reference_gray):
+    current_detail = local_contrast(current_gray)
+    reference_detail = local_contrast(reference_gray)
+    # Allow small shifts and contrast changes at existing reference edges.
+    nearby_reference = cv2.dilate(reference_detail, np.ones((15, 15), np.uint8))
+    excess = current_detail - 1.4 * nearby_reference
+    detail = cv2.compare(excess, 5, cv2.CMP_GT)
+    # Bridge breaks in droplet rims without eroding the narrow edges.
+    detail = cv2.morphologyEx(detail, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    return cv2.resize(detail, current_gray.shape[::-1], interpolation=cv2.INTER_NEAREST)
+
+
 #Comparison
 def detection(frame,reference, mask):
     for name, image in (("frame", frame), ("reference", reference)):
@@ -72,6 +91,7 @@ def detection(frame,reference, mask):
 
     current_gray= cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY);
     reference_gray=cv2.cvtColor(reference,cv2.COLOR_BGR2GRAY);
+    detail = new_detail_mask(current_gray, reference_gray)
     current_gray=cv2.GaussianBlur(current_gray,(BlurSize,BlurSize),0);
     reference_gray=cv2.GaussianBlur(reference_gray,(BlurSize,BlurSize),0);
 
@@ -87,7 +107,7 @@ def detection(frame,reference, mask):
     binary=cv2.morphologyEx(binary,cv2.MORPH_OPEN,kernel);
     close_kernel = np.ones((cleanup_size * 2 - 1, cleanup_size * 2 - 1), np.uint8)
     binary=cv2.morphologyEx(binary,cv2.MORPH_CLOSE,close_kernel);
-    binary = cv2.bitwise_and(binary, mask)
+    binary = cv2.bitwise_and(cv2.bitwise_or(binary, detail), mask)
 
     contours,_=cv2.findContours(binary,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE);
 

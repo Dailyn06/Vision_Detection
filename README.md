@@ -13,6 +13,8 @@ PLC. PLC ladder logic drives the buzzer and light.
 ## Current behavior
 
 - Compares live images against the fixed reference `RefPic/Ref1.png`.
+- Checks both broad brightness differences and new local contrast, such as the
+  thin bright or dark edges of water droplets.
 - Confirms an alarm after three consecutive positive frames by default.
 - Continues monitoring after an alarm. After three consecutive clear frames by default, use **Reset alarm** in the dashboard or press **R** in the CLI preview to rearm.
 - Saves one evidence set per alarm: raw PNG in `TestPic/`, annotated PNG and mask in `Results/`.
@@ -30,8 +32,10 @@ PLC. PLC ladder logic drives the buzzer and light.
 2. For camera mode, install the MindVision Windows SDK and camera driver.
    Match Python/SDK architecture (normally 64-bit). Close the vendor camera
    application before running this project.
-3. Capture a clean reference as `RefPic/Ref1.png` using the same camera position,
-   resolution, orientation and lighting as live inspection.
+3. Use **Set the Reference** in the dashboard or provide a clean `RefPic/Ref1.png`
+   for CLI use. Keep the camera position, resolution, orientation and lighting
+   the same as during inspection. Dry the surface before capture so droplets
+   are recognized as changes during inspection.
 4. For PLC operation, connect the PC and PLC by Ethernet, configure IP addresses
    in the same subnet, and enable the PLC Modbus TCP server. If you do not have a
    local configuration, create one from the example and set the PLC connection
@@ -54,8 +58,11 @@ cd ..
 python vision_server.py
 ```
 
-Open <http://127.0.0.1:8765> and click **Start inspection**. Close any other
-camera session first. To enable PLC output, launch the service with
+Open <http://127.0.0.1:8765> and close any other camera session. For first-time
+setup, click **Set the Reference** on **Overview**, check the live preview of the
+clean, dry surface, then click **Save as Ref1.png**. The dashboard saves the
+full-resolution frame to `RefPic/Ref1.png`. Click **Start inspection** once the
+preview closes. To enable PLC output, launch the service with
 `python vision_server.py --plc-config plc_config.json`. Press **Ctrl+C** in the
 terminal to stop the service.
 

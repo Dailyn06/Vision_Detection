@@ -135,6 +135,7 @@ type Status = {
   frames: number; object_count: number; clear_frames: number; confirm_frames: number;
   reset_eligible: boolean; fps: number; last_frame: string | null;
   dimensions: number[] | null; camera_index: number; plc_enabled: boolean; plc_connected: boolean;
+  reference_available: boolean;
 };
 type AlarmEvent = { id: string; time: string; evidence: Record<string, string> };
 
@@ -174,15 +175,19 @@ export default function App() {
   }, []);
 
   const live = connected && status?.state === 'running' && !status.stale;
+  const referenceMode = status?.state === 'reference-connecting' || status?.state === 'reference-preview';
+  const referenceLive = connected && status?.state === 'reference-preview' && !status.stale;
+  const previewLive = live || referenceLive;
+  const previewKind = live && overlay ? 'annotated' : 'raw';
   useEffect(() => {
-    if (!live) { setPreview(null); return; }
+    if (!previewLive) { setPreview(null); return; }
     let cancelled = false;
     let objectUrl: string | null = null;
     let timer: ReturnType<typeof setTimeout>;
     const controller = new AbortController();
     const load = async () => {
       try {
-        const response = await fetch(`/api/preview?kind=${overlay ? 'annotated' : 'raw'}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) });
+        const response = await fetch(`/api/preview?kind=${previewKind}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) });
         if (!response.ok) throw new Error('Frame unavailable');
         const blob = await response.blob();
         if (!cancelled) {
@@ -197,7 +202,7 @@ export default function App() {
     };
     void load();
     return () => { cancelled = true; clearTimeout(timer); controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [live, overlay]);
+  }, [previewLive, previewKind]);
 
   const command = async (action: string) => {
     setBusy(true); setMessage('');
@@ -223,7 +228,10 @@ export default function App() {
     finally { setBusy(false); }
   };
   const active = status && ['connecting', 'running', 'stopping'].includes(status.state);
-  const stateLabel = !connected ? 'Disconnected' : status?.state === 'running' && status.stale ? 'Stale inspection' : status?.state;
+  const stateLabel = !connected ? 'Disconnected'
+    : status?.state === 'reference-connecting' ? 'Opening reference preview'
+    : status?.state === 'reference-preview' ? (status.stale ? 'Stale reference preview' : 'Reference preview')
+    : status?.state === 'running' && status.stale ? 'Stale inspection' : status?.state;
   const metric = (label: string, value: string, icon: IconName) => (
     <article className="metric-card"><div className="metric-icon blue"><Icon name={icon} /></div>
       <div className="metric-copy"><span>{label}</span><strong>{value}</strong></div></article>
@@ -258,29 +266,38 @@ export default function App() {
             </section>
             <section className="work-grid">
               <article className="panel vision-panel">
-                <div className="panel-header"><div><span className="panel-kicker">CAMERA INSPECTION</span><h3>MindVision camera {status?.camera_index ?? '?'}</h3></div><span>{status?.dimensions?.join(' \u00D7 ') ?? 'No frame'}</span></div>
+                <div className="panel-header"><div><span className="panel-kicker">{referenceMode ? 'REFERENCE PREVIEW' : 'CAMERA INSPECTION'}</span><h3>MindVision camera {status?.camera_index ?? '?'}</h3></div><span>{status?.dimensions?.join(' \u00D7 ') ?? 'No frame'}</span></div>
                 <div className="camera-feed real-camera-feed">
-                  {live && preview && !previewError ? <img src={preview} alt={overlay ? 'Live camera with foreign-object annotations' : 'Live raw camera'} /> : <div className="empty-feed"><Icon name="camera" size={36} /><p>{live ? 'Waiting for camera preview' : stateLabel}</p></div>}
+                  {previewLive && preview && !previewError ? <img src={preview} alt={previewKind === 'annotated' ? 'Live camera with foreign-object annotations' : 'Live raw camera'} /> : <div className="empty-feed"><Icon name="camera" size={36} /><p>{previewLive ? 'Waiting for camera preview' : stateLabel}</p></div>}
                 </div>
-                <div className="vision-toolbar"><div className="current-inspection"><div><span>LAST INSPECTED FRAME</span><strong>{status?.last_frame ? new Date(status.last_frame).toLocaleTimeString() : 'No frame received'}</strong></div></div>
+                {!referenceMode && <div className="vision-toolbar"><div className="current-inspection"><div><span>LAST INSPECTED FRAME</span><strong>{status?.last_frame ? new Date(status.last_frame).toLocaleTimeString() : 'No frame received'}</strong></div></div>
                   <div className="toolbar-actions"><button className="capture-button" disabled={!live || busy} onClick={() => void capture()}>Take photo</button>
                     <button className="secondary-button" onClick={() => setOverlay(!overlay)}>{overlay ? 'Hide overlay' : 'Show overlay'}</button>
                   </div>
-                </div>
+                </div>}
               </article>
               <aside className="right-column">
                 <article className="panel control-panel"><div className="panel-header compact"><div><span className="panel-kicker">OPERATOR CONTROL</span><h3>Inspection</h3></div></div>
                   <div className="operator-controls">
-                    <button className={active ? 'pause-button' : 'start-button'} disabled={!connected || busy || status?.state === 'stopping'} onClick={() => void command(active ? 'stop' : 'start')}>{active ? 'Stop inspection' : 'Start inspection'}</button>
+                    <button className={active ? 'pause-button' : 'start-button'} disabled={!connected || busy || referenceMode || status?.state === 'stopping' || (!active && !status?.reference_available)} onClick={() => void command(active ? 'stop' : 'start')}>{active ? 'Stop inspection' : 'Start inspection'}</button>
                     <button className="secondary-button" disabled={!connected || busy || !status?.reset_eligible} onClick={() => void command('reset')}>Reset alarm</button>
                     <p>Reset requires {status?.confirm_frames ?? '?'} consecutive clear frames and a ready PLC connection when enabled. Stopping inspection also stops vision health updates.</p>
                     <p>Clear frames: {live ? status?.clear_frames : '?'}</p>
                   </div>
                 </article>
+                <article className="panel control-panel"><div className="panel-header compact"><h3>Reference image</h3></div>
+                  <div className="operator-controls">
+                    <p>{!connected ? 'Reference status unavailable.' : status?.reference_available ? 'RefPic/Ref1.png is saved.' : 'Set a reference before starting inspection.'}</p>
+                    {referenceMode ? <>
+                      <p>Check that the inspection surface is clean and dry in the preview. {status?.reference_available && 'Saving replaces the current reference.'}</p>
+                      <button className="start-button" disabled={busy || !referenceLive || !preview || previewError} onClick={() => void command('reference/save')}>Save as Ref1.png</button>
+                      <button className="secondary-button" disabled={!connected || busy} onClick={() => void command('stop')}>Cancel reference setup</button>
+                    </> : <button className={status?.reference_available ? 'secondary-button' : 'start-button'} disabled={!connected || busy || !!active} onClick={() => void command('reference/preview')}>Set the Reference</button>}
+                  </div>
+                </article>
                 <article className="panel health-panel"><div className="panel-header compact"><h3>System health</h3></div><div className="health-list">
                   <div><span>Inspection</span><strong>{stateLabel}</strong></div>
                   <div><span>PLC communication</span><strong>{!connected ? 'Unknown' : !status?.plc_enabled ? 'Disabled' : status.plc_connected ? 'Connected' : 'Disconnected'}</strong></div>
-                  <div><span>Reference</span><strong>RefPic/Ref1.png</strong></div>
                 </div><p className="panel-note">PLC ladder owns physical outputs. Connection status does not confirm buzzer or light activation.</p></article>
               </aside>
             </section>
