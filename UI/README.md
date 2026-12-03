@@ -4,16 +4,8 @@ The React dashboard connects to `vision_server.py`, which runs the existing Mind
 
 ## Build once
 
-Install Node.js 22 and pnpm 10.34.3 (also specified in `.mise.toml`). From the repository root:
-
-```powershell
-cd UI
-pnpm install --frozen-lockfile
-pnpm build
-cd ..
-```
-
-The backend uses the existing Python dependencies (`opencv-python` and `numpy`), plus the Python standard library. Camera operation requires the installed MindVision SDK and driver.
+Run `python setup.py` from the project root to install dependencies and build the
+dashboard. See the [project setup](../README.md#setup) for camera setup.
 
 ## Run
 
@@ -29,7 +21,7 @@ For camera inspection without PLC communication:
 python vision_server.py
 ```
 
-Open **http://127.0.0.1:8765**. For first-time setup, click **Set the Reference** on **Overview**. Check that the inspection surface is clean and dry in the live preview, then click **Save as Ref1.png**. This saves a full-resolution raw PNG to `RefPic/Ref1.png` and closes the preview. Use **Cancel reference setup** to close it without saving. To replace an existing reference, stop inspection before opening the setup preview.
+Open **http://127.0.0.1:8765**. To capture a clean, dry reference, select **Set the Reference** on **Overview** and then **Save as Ref1.png**. To replace an existing reference, stop inspection before opening the setup preview. Use **Cancel reference setup** to close the preview without saving.
 
 Click **Start inspection** after the reference is saved. The setup preview uses the configured camera and keeps the PLC disconnected. The service binds to the local computer only. Press Ctrl+C in the terminal to shut down.
 
@@ -41,7 +33,7 @@ python vision_server.py --camera-index 0 --sdk-dir "C:\path\to\SDK\x64" --frame-
 
 Use `python vision_server.py --help` for all options. Configuration displays the launch settings. Edit detector parameters in [`vision/detection.py`](../vision/detection.py).
 
-The camera adapter automatically looks for the SDK under the standard MindVision installation in Program Files. For a custom installation, use `--sdk-dir` pointing to the folder containing `MVCAMSDK_X64.dll` for 64-bit Python. After updating Python source files, stop the running service with Ctrl+C and restart it to load the changes.
+After updating Python source files, stop the running service with Ctrl+C and restart it to load the changes.
 
 ## Operator behavior
 
