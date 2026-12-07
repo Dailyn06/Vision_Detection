@@ -11,19 +11,20 @@ import numpy as np
 
 
 def find_sdk_directory(sdk_dir=None):
-    """Use an explicit SDK path or the vendor's standard Windows installation."""
+    """Find the SDK by override, project folder, or standard Windows installation."""
     if sdk_dir:
         return Path(sdk_dir).resolve()
     is_64bit = ctypes.sizeof(ctypes.c_void_p) == 8
-    dll_name = 'MVCAMSDK_X64.dll' if is_64bit else 'MVCAMSDK.dll'
+    dll_path = Path('X64', 'MVCAMSDK_X64.dll') if is_64bit else Path('MVCAMSDK.dll')
+    project_dll = Path(__file__).resolve().parents[2] / 'SDK' / dll_path
+    if project_dll.is_file():
+        return project_dll.parent
     for variable in ('ProgramFiles(x86)', 'ProgramFiles'):
         root = os.environ.get(variable)
         if root:
-            directory = Path(root) / 'MindVision' / 'SDK'
-            if is_64bit:
-                directory /= 'X64'
-            if (directory / dll_name).is_file():
-                return directory
+            installed_dll = Path(root) / 'MindVision' / 'SDK' / dll_path
+            if installed_dll.is_file():
+                return installed_dll.parent
     return None
 
 

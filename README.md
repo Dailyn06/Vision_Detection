@@ -12,8 +12,11 @@ With Python installed, run one command from the project root.
 python setup.py
 ```
 
-Setup installs `requirement.txt`, builds the dashboard, and checks the installed
-MindVision SDK. On a Windows PC that needs the SDK and driver, pass the original
+Setup installs `requirement.txt`, builds the dashboard, and checks the MindVision
+SDK. On Windows, setup and the camera commands look in the project's `SDK\X64`
+with 64-bit Python or `SDK` with 32-bit Python, then check the standard MindVision
+installation if the matching local DLL is missing. If the PC needs the camera
+driver or SDK, pass the original
 [MindVision installer](https://www.mindvision.ltd/user-col.jsp?rname=Service-Support%2FSoftware-Download)
 to the same command.
 

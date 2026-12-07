@@ -16,21 +16,20 @@ def prepare_camera(installer):
 
     from vision.camera.controller import find_sdk_directory
 
-    sdk_directory = find_sdk_directory()
-    if sdk_directory is None and installer is not None:
+    if installer is not None:
         print("Starting the MindVision installer...", flush=True)
         subprocess.run([str(installer)], cwd=installer.parent, check=True)
-        sdk_directory = find_sdk_directory()
-        if sdk_directory is None:
-            raise RuntimeError("The MindVision SDK matching this Python installation was not found after setup.")
 
+    sdk_directory = find_sdk_directory()
     if sdk_directory is None:
+        if installer is not None:
+            raise RuntimeError("The MindVision SDK matching this Python installation was not found after setup.")
         print("Install MindVision SDK Manually from https://www.mindvision.ltd/Service-Support/Software-Download.html.")
         return
 
     with os.add_dll_directory(str(sdk_directory)):
         from vision.camera import mvsdk  # Loading the binding checks the native DLL.
-    print(f"MindVision SDK loaded from the Windows installation ({sdk_directory}).")
+    print(f"MindVision SDK loaded from {sdk_directory}.")
 
 
 def main():
